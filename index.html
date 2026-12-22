@@ -1,0 +1,507 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#04100e">
+<title>Scout Drone Trainer</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap">
+<style>
+/* Layout: a full-bleed first-person drone camera feed; HUD readouts hug the edges, two thumb sticks own the lower corners. */
+:root {
+  --ink: #04100e;        /* the feed's black */
+  --panel: rgba(5, 22, 19, 0.78);
+  --hud: #c4f7ea;        /* HUD text, pale aqua */
+  --dim: #6c9a8f;
+  --line: rgba(196, 247, 234, 0.32);
+  --hot: #ff6a3d;        /* next ring, warnings */
+  --bad: #ff4d6d;
+  --ok: #5dffb0;
+  --display: "Chakra Petch", "Segoe UI", system-ui, sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, "SFMono-Regular", Menlo, monospace;
+  color-scheme: dark;
+}
+html, body { height: 100%; margin: 0; overflow: hidden; background: var(--ink); color: var(--hud); }
+body { font-family: var(--mono); touch-action: none; user-select: none; -webkit-user-select: none; overscroll-behavior: none; -webkit-tap-highlight-color: transparent; }
+#app { position: fixed; inset: 0; overflow: hidden; background: var(--ink); }
+#gl { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+.fx { position: absolute; inset: 0; pointer-events: none; }
+#noise { width: 100%; height: 100%; image-rendering: pixelated; opacity: .09; mix-blend-mode: screen; }
+.scan { background: repeating-linear-gradient(to bottom, rgba(0,0,0,.18) 0 1px, transparent 1px 3px); }
+.vig { background: radial-gradient(ellipse at center, transparent 55%, rgba(0,0,0,.62) 100%); }
+#flash { background: rgba(255, 77, 109, .0); transition: background .25s; }
+
+/* HUD */
+#hud { position: absolute; inset: 0; pointer-events: none; padding: 12px max(16px, env(safe-area-inset-right, 0px)) 12px max(16px, env(safe-area-inset-left, 0px)); font-variant-numeric: tabular-nums; }
+.tl { position: absolute; top: 12px; left: max(16px, env(safe-area-inset-left, 0px)); display: flex; gap: 10px; align-items: center; pointer-events: auto; }
+.rec { display: flex; align-items: center; gap: 6px; font: 500 12px var(--mono); letter-spacing: .08em; color: var(--hud); }
+.rec i { width: 8px; height: 8px; border-radius: 50%; background: var(--bad); animation: blink 1.2s steps(2) infinite; }
+@keyframes blink { 50% { opacity: .15 } }
+.btn { font: 600 12px var(--display); letter-spacing: .12em; text-transform: uppercase; color: var(--hud); background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 8px 12px; cursor: pointer; }
+.btn:focus-visible { outline: 2px solid var(--hot); outline-offset: 2px; }
+#bStop { position: absolute; top: 10px; left: 50%; transform: translateX(-50%); pointer-events: auto; color: #fff; background: rgba(180, 30, 55, .82); border-color: rgba(255, 120, 140, .7); padding: 9px 22px; font-size: 13px; }
+#bStop.arm { background: rgba(20, 90, 60, .85); border-color: rgba(93, 255, 176, .6); }
+.stats { position: absolute; top: 52px; left: max(16px, env(safe-area-inset-left, 0px)); display: grid; gap: 6px; font-size: 12px; }
+.stat { display: grid; grid-template-columns: 38px 70px; align-items: center; gap: 6px; }
+.stat b { font-weight: 500; color: var(--dim); letter-spacing: .08em; }
+.bar { height: 6px; border: 1px solid var(--line); border-radius: 3px; overflow: hidden; }
+.bar > i { display: block; height: 100%; width: 100%; background: var(--ok); transform-origin: left; }
+#mini { position: absolute; top: 10px; right: max(16px, env(safe-area-inset-right, 0px)); width: 132px; height: 110px; border: 1px solid var(--line); border-radius: 6px; background: rgba(4, 16, 14, .55); }
+.readR { position: absolute; top: 128px; right: max(16px, env(safe-area-inset-right, 0px)); text-align: right; display: grid; gap: 2px; font-size: 12px; }
+.big { font: 600 22px var(--display); letter-spacing: .04em; color: var(--hud); }
+.lbl { color: var(--dim); font-size: 10px; letter-spacing: .14em; }
+#alt { position: absolute; left: max(16px, env(safe-area-inset-left, 0px)); top: 50%; transform: translateY(-50%); height: 34%; width: 44px; display: flex; gap: 6px; align-items: stretch; }
+#alt .tape { width: 6px; border: 1px solid var(--line); border-radius: 3px; position: relative; }
+#alt .tape i { position: absolute; left: -5px; width: 14px; height: 2px; background: var(--hud); bottom: 0; }
+#alt .num { align-self: center; font-size: 12px; }
+#compass { position: absolute; top: 52px; left: 50%; transform: translateX(-50%); width: min(44vw, 340px); height: 22px; overflow: hidden; border-bottom: 1px solid var(--line); -webkit-mask-image: linear-gradient(90deg, transparent, #000 18%, #000 82%, transparent); mask-image: linear-gradient(90deg, transparent, #000 18%, #000 82%, transparent); }
+#strip { position: absolute; top: 0; left: 0; display: flex; height: 100%; }
+#strip span { width: 30px; flex: none; text-align: center; font-size: 10px; color: var(--dim); border-left: 1px solid transparent; }
+#strip span.c { color: var(--hud); font-weight: 600; }
+#hdg { position: absolute; top: 76px; left: 50%; transform: translateX(-50%); font-size: 11px; color: var(--hud); letter-spacing: .1em; }
+.reticle { position: absolute; left: 50%; top: 50%; width: 46px; height: 46px; transform: translate(-50%, -50%); }
+.reticle::before, .reticle::after { content: ""; position: absolute; background: var(--line); }
+.reticle::before { left: 50%; top: 0; bottom: 0; width: 1px; }
+.reticle::after { top: 50%; left: 0; right: 0; height: 1px; }
+#mark { position: absolute; width: 54px; height: 54px; margin: -27px 0 0 -27px; border: 2px solid var(--hot); border-radius: 50%; box-shadow: 0 0 12px rgba(255,106,61,.5); }
+#mark span { position: absolute; top: 100%; left: 50%; transform: translateX(-50%); margin-top: 4px; font-size: 11px; color: var(--hot); white-space: nowrap; }
+#arrow { position: absolute; width: 0; height: 0; border-left: 10px solid transparent; border-right: 10px solid transparent; border-bottom: 18px solid var(--hot); margin: -9px 0 0 -10px; filter: drop-shadow(0 0 6px rgba(255,106,61,.6)); }
+#msg { position: absolute; left: 50%; top: 32%; transform: translateX(-50%); font: 700 clamp(16px, 3.4vw, 26px) var(--display); letter-spacing: .14em; text-transform: uppercase; color: var(--hot); text-shadow: 0 0 14px rgba(255,106,61,.45); white-space: nowrap; }
+#hint { position: absolute; left: 50%; bottom: 18px; transform: translateX(-50%); font-size: 12px; color: var(--hud); background: var(--panel); border: 1px solid var(--line); padding: 6px 12px; border-radius: 6px; white-space: nowrap; }
+
+/* sticks */
+.zone { position: absolute; bottom: 0; top: 96px; width: 50%; touch-action: none; }
+#zl { left: 0; } #zr { right: 0; }
+.base { position: absolute; width: 150px; height: 150px; margin: -75px 0 0 -75px; border-radius: 50%; border: 1px solid var(--line); background: radial-gradient(circle, rgba(196,247,234,.07), rgba(196,247,234,.02) 60%, transparent 70%); transition: opacity .2s; opacity: .75; }
+.base.on { opacity: 1; }
+.knob { position: absolute; left: 50%; top: 50%; width: 56px; height: 56px; margin: -28px 0 0 -28px; border-radius: 50%; background: rgba(196,247,234,.22); border: 1px solid rgba(196,247,234,.6); box-shadow: 0 0 12px rgba(196,247,234,.18); }
+.base em { position: absolute; font: 600 10px var(--display); font-style: normal; letter-spacing: .08em; color: var(--dim); transform: translate(-50%, -50%); }
+.base em.on { color: var(--hot); }
+.cap { position: absolute; left: 50%; top: 100%; transform: translateX(-50%); margin-top: 26px; font-size: 10px; color: var(--dim); letter-spacing: .14em; white-space: nowrap; }
+
+/* menus */
+.overlay { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; padding: 16px max(16px, env(safe-area-inset-right, 0px)) 16px max(16px, env(safe-area-inset-left, 0px)); background: rgba(3, 12, 11, .72); backdrop-filter: blur(3px); overflow: auto; }
+.panel { width: min(860px, 100%); display: grid; grid-template-columns: 1.1fr 1fr; gap: 22px; padding: 22px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; }
+@media (max-width: 620px) { .panel { grid-template-columns: 1fr; } }
+.eyebrow { margin: 0 0 6px; font-size: 11px; letter-spacing: .2em; text-transform: uppercase; color: var(--hot); }
+h1 { margin: 0; font: 700 clamp(26px, 4.6vw, 40px)/1.02 var(--display); letter-spacing: .02em; text-wrap: balance; }
+.lede { margin: 10px 0 16px; font-size: 13px; line-height: 1.5; color: var(--hud); max-width: 40ch; }
+.row { display: flex; gap: 10px; flex-wrap: wrap; }
+.primary { background: var(--hot); color: #1b0a04; border-color: var(--hot); }
+.best { margin: 14px 0 0; font-size: 12px; color: var(--dim); }
+.how { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; font-size: 11px; line-height: 1.45; color: var(--hud); }
+.how div { border: 1px solid var(--line); border-radius: 8px; padding: 10px; }
+.how b { display: block; font: 600 11px var(--display); letter-spacing: .14em; color: var(--hot); margin-bottom: 4px; }
+.tog { display: flex; gap: 10px; align-items: flex-start; margin-top: 12px; font-size: 12px; line-height: 1.4; cursor: pointer; }
+.tog input { accent-color: var(--hot); width: 18px; height: 18px; margin: 0; flex: none; }
+.tog small { display: block; color: var(--dim); font-size: 11px; }
+.keys { margin: 12px 0 0; font-size: 11px; color: var(--dim); line-height: 1.5; }
+.endp { width: min(460px, 100%); padding: 22px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; text-align: center; display: grid; gap: 12px; justify-items: center; }
+.endp h2 { margin: 0; font: 700 28px var(--display); letter-spacing: .1em; text-transform: uppercase; }
+.endp .row { justify-content: center; }
+.endgrid { display: grid; grid-template-columns: repeat(3, auto); gap: 4px 22px; font-size: 12px; }
+.endgrid b { display: block; font: 600 20px var(--display); color: var(--hud); }
+#rot { z-index: 5; text-align: center; font: 600 16px var(--display); letter-spacing: .1em; flex-direction: column; gap: 14px; }
+@media (prefers-reduced-motion: reduce) { .rec i { animation: none; } }
+</style>
+
+</head>
+<body>
+<div id="app">
+  <canvas id="gl"></canvas>
+  <div class="fx"><canvas id="noise" width="160" height="90"></canvas></div>
+  <div class="fx scan"></div>
+  <div class="fx vig"></div>
+  <div class="fx" id="flash"></div>
+
+  <div id="hud">
+    <div class="tl"><button class="btn" id="bMenu" type="button">Menu</button><span class="rec"><i></i>CAM 01 · <span id="clock">00:00.0</span></span></div>
+    <button class="btn" id="bStop" type="button">Stop</button>
+    <div class="stats">
+      <div class="stat"><b>BAT</b><span class="bar"><i id="batBar"></i></span></div>
+      <div class="stat"><b>HULL</b><span class="bar"><i id="hpBar"></i></span></div>
+      <div class="stat"><b>LINK</b><span id="link">▮▮▮▮</span></div>
+    </div>
+    <div id="compass"><div id="strip"></div></div>
+    <div id="hdg">HDG 000</div>
+    <canvas id="mini" width="264" height="220"></canvas>
+    <div class="readR">
+      <span class="lbl">RING</span><span class="big" id="ringN">0/9</span>
+      <span class="lbl">SPEED</span><span id="spd">0.0 m/s</span>
+    </div>
+    <div id="alt"><div class="tape"><i id="altMark"></i></div><div class="num"><div class="lbl">ALT</div><span id="altN">0.00 m</span></div></div>
+    <div class="reticle"></div>
+    <div id="mark" hidden><span id="markD"></span></div>
+    <div id="arrow" hidden></div>
+    <div id="msg" hidden></div>
+    <div id="hint" hidden></div>
+  </div>
+
+  <div class="zone" id="zl"><div class="base" id="bl"><div class="knob"></div><div class="cap">MOVE</div></div></div>
+  <div class="zone" id="zr"><div class="base" id="br"><div class="knob"></div><div class="cap">UP · DOWN · ROTATE</div></div></div>
+
+  <div class="overlay" id="menu">
+    <div class="panel">
+      <div>
+        <p class="eyebrow">Feed 01 · Scout drone</p>
+        <h1>Scout Drone Trainer</h1>
+        <p class="lede">Fly through the nine orange rings in order, room to room, then land back on the pad before the battery runs out. Push the right stick up to take off.</p>
+        <div class="row"><button class="btn primary" id="bRun" type="button">Start run</button><button class="btn" id="bFree" type="button">Free fly</button></div>
+        <p class="best" id="best">Best run: none yet</p>
+      </div>
+      <div>
+        <div class="how">
+          <div><b>Left stick</b>Moves flat: F, FR, R, BR, B, BL, L, FL. Push further to go faster.</div>
+          <div><b>Right stick</b>Up and down climbs and drops. Left and right rotates.</div>
+        </div>
+        <label class="tog"><input type="checkbox" id="optSnap" checked><span>8 directions on the left stick<small>Off: any angle</small></span></label>
+        <label class="tog"><input type="checkbox" id="optHold" checked><span>Stop when I let go<small>Off: it drifts, like your real drone will (it only holds height)</small></span></label>
+        <label class="tog"><input type="checkbox" id="optSound" checked><span>Motor sound</span></label>
+        <p class="keys">Keyboard: W A S D move · arrow up and down climb · arrow left and right rotate · Space stops the motors</p>
+      </div>
+    </div>
+  </div>
+
+  <div class="overlay" id="end" hidden>
+    <div class="endp">
+      <p class="eyebrow" id="endEy">Run over</p>
+      <h2 id="endT">Run complete</h2>
+      <div class="endgrid"><span>Time<b id="endTime">--</b></span><span>Rings<b id="endRings">--</b></span><span>Best<b id="endBest">--</b></span></div>
+      <p class="lede" id="endNote" style="margin:0"></p>
+      <div class="row"><button class="btn primary" id="bAgain" type="button">Fly again</button><button class="btn" id="bBack" type="button">Menu</button></div>
+    </div>
+  </div>
+
+  <div class="overlay" id="rot" hidden><span>Turn your phone sideways</span><button class="btn" id="bRotOk" type="button">Play anyway</button></div>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+(function () {
+  const $ = id => document.getElementById(id);
+  const store = {
+    get(k, d) { try { const v = localStorage.getItem('sdt:' + k); return v == null ? d : JSON.parse(v); } catch (_) { return d; } },
+    set(k, v) { try { localStorage.setItem('sdt:' + k, JSON.stringify(v)); } catch (_) {} },
+  };
+  const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
+  const fmt = s => { const m = Math.floor(s / 60), r = s - m * 60; return String(m).padStart(2, '0') + ':' + r.toFixed(1).padStart(4, '0'); };
+
+  // ── world (metres): a four-room house, 12 × 10 m, 2.6 m ceilings ──
+  const CEIL = 2.6, R = 0.12, T = 0.16, RING_R = 0.42, MAXV = 2.3, ACC = 3.2;
+  const renderer = new THREE.WebGLRenderer({ canvas: $('gl'), antialias: false, powerPreference: 'high-performance' });
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
+  const scene = new THREE.Scene();
+  scene.background = new THREE.Color(0x061412);
+  scene.fog = new THREE.Fog(0x061412, 3, 14);
+  const camera = new THREE.PerspectiveCamera(92, 1, 0.02, 40);
+  camera.rotation.order = 'YXZ';
+  scene.add(new THREE.HemisphereLight(0xbff2e6, 0x0b1a17, 0.85));
+  scene.add(new THREE.AmbientLight(0x2a4a44, 0.5));
+  for (const [x, z] of [[3, -2.5], [3, 2.5], [-3, 3], [-3, -2]]) { const l = new THREE.PointLight(0xe8fff8, 0.55, 7); l.position.set(x, 2.3, z); scene.add(l); }
+
+  function tex(draw, w = 256, h = 256) { const c = document.createElement('canvas'); c.width = w; c.height = h; draw(c.getContext('2d'), w, h); const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; return t; }
+  const floorTex = tex((g, w, h) => { g.fillStyle = '#1c3a34'; g.fillRect(0, 0, w, h); g.strokeStyle = '#2f5a51'; g.lineWidth = 3; for (let i = 0; i <= 4; i++) { g.beginPath(); g.moveTo(i * w / 4, 0); g.lineTo(i * w / 4, h); g.stroke(); g.beginPath(); g.moveTo(0, i * h / 4); g.lineTo(w, i * h / 4); g.stroke(); } for (let i = 0; i < 900; i++) { g.fillStyle = `rgba(160,220,205,${Math.random() * 0.06})`; g.fillRect(Math.random() * w, Math.random() * h, 2, 2); } });
+  floorTex.repeat.set(6, 5);
+  const floor = new THREE.Mesh(new THREE.PlaneGeometry(12, 10), new THREE.MeshLambertMaterial({ map: floorTex }));
+  floor.rotation.x = -Math.PI / 2; scene.add(floor);
+  const ceil = new THREE.Mesh(new THREE.PlaneGeometry(12, 10), new THREE.MeshLambertMaterial({ color: 0x0d211d }));
+  ceil.rotation.x = Math.PI / 2; ceil.position.y = CEIL; scene.add(ceil);
+
+  const boxes = [];   // { x0,y0,z0,x1,y1,z1, wall }
+  const geo = new THREE.BoxGeometry(1, 1, 1);
+  function addBox(x0, y0, z0, x1, y1, z1, color, wall = false) {
+    const m = new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ color }));
+    m.scale.set(x1 - x0, y1 - y0, z1 - z0); m.position.set((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2); scene.add(m);
+    boxes.push({ x0, y0, z0, x1, y1, z1, wall });
+  }
+  const WALL = { A: 0x3d6d63, B: 0x4a6a7a, C: 0x6a5f73, D: 0x5d6e4e, out: 0x2f4f49 };
+  function wallZ(z, xa, xb, doors, c) { let cur = xa; for (const [a, b] of doors) { if (a > cur) addBox(cur, 0, z - T / 2, a, CEIL, z + T / 2, c, true); addBox(a, 2.05, z - T / 2, b, CEIL, z + T / 2, c, true); cur = b; } if (xb > cur) addBox(cur, 0, z - T / 2, xb, CEIL, z + T / 2, c, true); }
+  function wallX(x, za, zb, doors, c) { let cur = za; for (const [a, b] of doors) { if (a > cur) addBox(x - T / 2, 0, cur, x + T / 2, CEIL, a, c, true); addBox(x - T / 2, 2.05, a, x + T / 2, CEIL, b, c, true); cur = b; } if (zb > cur) addBox(x - T / 2, 0, cur, x + T / 2, CEIL, zb, c, true); }
+  wallZ(-5, -6, 6, [], WALL.out); wallZ(5, -6, 6, [], WALL.out); wallX(-6, -5, 5, [], WALL.out); wallX(6, -5, 5, [], WALL.out);
+  wallX(0, -5, 5, [[-3, -2], [2, 3]], WALL.A); wallZ(0, 0, 6, [[2.5, 3.5]], WALL.B); wallZ(1, -6, 0, [[-3.5, -2.5]], WALL.C);
+  // room A (start): a table to fly under, a cabinet
+  addBox(1.2, 0.72, -2.2, 2.6, 0.78, -1.2, 0x8a6a4a);
+  for (const [x, z] of [[1.24, -2.16], [2.56, -2.16], [1.24, -1.24], [2.56, -1.24]]) addBox(x - 0.04, 0, z - 0.04, x + 0.04, 0.72, z + 0.04, 0x6d5238);
+  addBox(5.3, 0, -2.6, 5.9, 1.2, -1.0, 0x41615a);
+  // room B: a couch to fly over, two shelves to thread between
+  addBox(3.6, 0, 2.1, 5.4, 0.8, 2.9, 0x7b4f5c);
+  addBox(0.6, 0, 3.15, 2.4, 2.0, 3.45, 0x5a6e7c); addBox(0.6, 0, 4.55, 2.4, 2.0, 4.85, 0x5a6e7c);
+  // room C: two crate stacks
+  addBox(-3.8, 0, 3.0, -3.2, 1.8, 4.0, 0x7d6a4c); addBox(-2.5, 0, 3.0, -1.9, 1.8, 4.0, 0x7d6a4c);
+  // room D: a pillar and a low beam
+  addBox(-4.2, 0, -1.2, -3.8, CEIL, -0.8, 0x56664a); addBox(-6, 1.3, -4.0, -4.6, 1.45, -3.85, 0x56664a);
+
+  const PAD = new THREE.Vector3(4.5, 0, -3.8);
+  const pad = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.42, 0.02, 32), new THREE.MeshBasicMaterial({ color: 0x1f6b52 }));
+  pad.position.set(PAD.x, 0.011, PAD.z); scene.add(pad);
+  const padRing = new THREE.Mesh(new THREE.TorusGeometry(0.42, 0.015, 6, 40), new THREE.MeshBasicMaterial({ color: 0x5dffb0 }));
+  padRing.rotation.x = Math.PI / 2; padRing.position.set(PAD.x, 0.03, PAD.z); scene.add(padRing);
+
+  // the rings, in order: [x, y, z, facing angle]
+  const RINGS = [[1.9, 0.38, -1.7, 0, 0.28], [3, 1.0, 0, 0], [4.5, 2.05, 2.5, Math.PI / 2], [1.5, 0.75, 4.0, Math.PI / 2], [0, 1.0, 2.5, Math.PI / 2],
+    [-2.85, 0.9, 3.5, 0, 0.3], [-3, 1.0, 1, 0], [-4.0, 1.9, -2.6, Math.PI / 4], [0, 1.0, -2.5, Math.PI / 2]];
+  const rings = RINGS.map(([x, y, z, a, rr = RING_R]) => {
+    const m = new THREE.Mesh(new THREE.TorusGeometry(rr, 0.035, 8, 40), new THREE.MeshBasicMaterial({ color: 0x3a5a54, transparent: true, opacity: 0.6 }));
+    m.position.set(x, y, z); m.rotation.y = a; scene.add(m);
+    return { m, r: rr, c: new THREE.Vector3(x, y, z), n: new THREE.Vector3(Math.sin(a), 0, Math.cos(a)) };
+  });
+
+  // ── state ──
+  let settings = { snap: true, hold: true, sound: true }, best = null, mode = 'menu';
+  const D = { p: new THREE.Vector3(), v: new THREE.Vector3(), vPrev: new THREE.Vector3(), yaw: 0, yawRate: 0, pitch: 0, roll: 0, gust: new THREE.Vector2(),
+    flying: false, motors: true, bat: 100, hp: 100, t: 0, started: false, ring: 0, laps: 0, shake: 0, over: false };
+  function reset() {
+    D.p.set(PAD.x, R, PAD.z); D.v.set(0, 0, 0); D.vPrev.set(0, 0, 0); D.yaw = Math.PI / 2; D.yawRate = 0; D.pitch = D.roll = 0; D.gust.set(0, 0);
+    D.flying = false; D.motors = true; D.bat = 100; D.hp = 100; D.t = 0; D.started = false; D.ring = 0; D.laps = 0; D.shake = 0; D.over = false; D.dead = false;
+    paintRings(); $('bStop').textContent = 'Stop'; $('bStop').classList.remove('arm');
+  }
+  function paintRings() { rings.forEach((r, i) => { r.m.visible = mode === 'free' || i >= D.ring; r.m.material.color.set(i === D.ring ? 0xff6a3d : 0x3a5a54); r.m.material.opacity = i === D.ring ? 1 : 0.55; }); }
+
+  // ── sticks ──
+  const LBL8 = ['F', 'FR', 'R', 'BR', 'B', 'BL', 'L', 'FL'];
+  function makeStick(zone, base, labels) {
+    const knob = base.querySelector('.knob'), ems = [];
+    labels.forEach(([txt, ang]) => { const e = document.createElement('em'); e.textContent = txt; e.style.left = (50 + 60 * Math.sin(ang)) + '%'; e.style.top = (50 - 60 * Math.cos(ang)) + '%'; base.appendChild(e); ems.push(e); });
+    const s = { x: 0, y: 0, id: null, cx: 0, cy: 0, ems };
+    const rest = () => { const r = zone.getBoundingClientRect(); s.cx = clamp(zone === $('zl') ? r.width * 0.28 : r.width * 0.72, 112, r.width - 112); s.cy = clamp(r.height * 0.6, 112, r.height - 112); base.style.left = s.cx + 'px'; base.style.top = s.cy + 'px'; knob.style.transform = ''; base.classList.remove('on'); s.x = s.y = 0; };
+    zone.addEventListener('pointerdown', e => { if (s.id !== null) return; s.id = e.pointerId; try { zone.setPointerCapture(e.pointerId); } catch (_) {} const r = zone.getBoundingClientRect(); s.cx = clamp(e.clientX - r.left, 106, r.width - 106); s.cy = clamp(e.clientY - r.top, 100, r.height - 100); base.style.left = s.cx + 'px'; base.style.top = s.cy + 'px'; base.classList.add('on'); move(e); e.preventDefault(); });
+    const move = e => { if (e.pointerId !== s.id) return; const r = zone.getBoundingClientRect(); let dx = e.clientX - r.left - s.cx, dy = e.clientY - r.top - s.cy; const L = Math.hypot(dx, dy), max = 62; if (L > max) { dx *= max / L; dy *= max / L; } knob.style.transform = `translate(${dx}px, ${dy}px)`; s.x = dx / max; s.y = -dy / max; };
+    zone.addEventListener('pointermove', move);
+    const up = e => { if (e.pointerId !== s.id) return; s.id = null; rest(); };
+    zone.addEventListener('pointerup', up); zone.addEventListener('pointercancel', up); zone.addEventListener('lostpointercapture', up);
+    s.rest = rest; rest(); return s;
+  }
+  const SL = makeStick($('zl'), $('bl'), LBL8.map((t, i) => [t, i * Math.PI / 4]));
+  const SR = makeStick($('zr'), $('br'), [['UP', 0], ['ROT R', Math.PI / 2], ['DOWN', Math.PI], ['ROT L', -Math.PI / 2]]);
+  window.addEventListener('resize', () => { SL.rest(); SR.rest(); size(); });
+
+  const keys = {};
+  window.addEventListener('keydown', e => { keys[e.code] = true; if (e.code === 'Space') { stopMotors(); e.preventDefault(); } if (e.code === 'Escape' && mode !== 'menu') openMenu(); });
+  window.addEventListener('keyup', e => { keys[e.code] = false; });
+
+  function input() {
+    // left: flat movement, snapped to 8 directions when that's on
+    let lx = SL.x + (keys.KeyD ? 1 : 0) - (keys.KeyA ? 1 : 0), ly = SL.y + (keys.KeyW ? 1 : 0) - (keys.KeyS ? 1 : 0);
+    let L = Math.min(1, Math.hypot(lx, ly)); const dead = 0.14; let sector = -1;
+    if (L < dead) { lx = ly = 0; } else {
+      let a = Math.atan2(lx, ly), m = (L - dead) / (1 - dead);
+      sector = ((Math.round(a / (Math.PI / 4)) % 8) + 8) % 8;
+      if (settings.snap) a = sector * Math.PI / 4;
+      lx = Math.sin(a) * m; ly = Math.cos(a) * m;
+    }
+    SL.ems.forEach((e, i) => e.classList.toggle('on', i === sector));
+    // right: up/down and rotate, each with its own dead zone
+    const ax = v => (Math.abs(v) < 0.18 ? 0 : (v - Math.sign(v) * 0.18) / 0.82);
+    const rx = clamp(ax(SR.x) + (keys.ArrowRight ? 1 : 0) - (keys.ArrowLeft ? 1 : 0), -1, 1), ry = clamp(ax(SR.y) + (keys.ArrowUp ? 1 : 0) - (keys.ArrowDown ? 1 : 0), -1, 1);
+    SR.ems[0].classList.toggle('on', ry > 0); SR.ems[2].classList.toggle('on', ry < 0); SR.ems[1].classList.toggle('on', rx > 0); SR.ems[3].classList.toggle('on', rx < 0);
+    return { lx, ly, rx, ry };
+  }
+
+  function stopMotors() {
+    if (mode === 'menu' || D.over) return;
+    if (D.motors) { D.motors = false; D.flying = false; $('bStop').textContent = 'Arm'; $('bStop').classList.add('arm'); say('Motors off', 1.2); }
+    else if (D.p.y <= R + 0.02) { D.motors = true; $('bStop').textContent = 'Stop'; $('bStop').classList.remove('arm'); say('Armed', 0.8); }
+    else say('Land first', 0.8);
+  }
+  $('bStop').addEventListener('click', stopMotors);
+
+  // ── messages ──
+  let msgT = 0;
+  function say(t, s = 1.4) { $('msg').textContent = t; $('msg').hidden = false; msgT = s; }
+
+  // ── physics ──
+  const fwd = new THREE.Vector3(), right = new THREE.Vector3(), tmp = new THREE.Vector3(), prev = new THREE.Vector3();
+  function step(dt) {
+    const k = input();
+    if (!D.flying && D.motors && k.ry > 0.35 && D.bat > 0) {
+      D.flying = true;
+      if (!D.started) { D.started = true; $('hint').hidden = true; }
+    }
+    fwd.set(-Math.sin(D.yaw), 0, -Math.cos(D.yaw)); right.set(Math.cos(D.yaw), 0, -Math.sin(D.yaw));
+    D.vPrev.copy(D.v);
+    if (D.flying && D.motors) {
+      D.yawRate += (-k.rx * 1.7 - D.yawRate) * (1 - Math.exp(-8 * dt)); D.yaw += D.yawRate * dt;
+      tmp.copy(fwd).multiplyScalar(k.ly).addScaledVector(right, k.lx);
+      if (settings.hold) { const kk = 1 - Math.exp(-3.2 * dt); D.v.x += (tmp.x * MAXV - D.v.x) * kk; D.v.z += (tmp.z * MAXV - D.v.z) * kk; }
+      else { D.v.x += tmp.x * ACC * dt; D.v.z += tmp.z * ACC * dt; const dr = Math.exp(-0.45 * dt); D.v.x *= dr; D.v.z *= dr; const sp = Math.hypot(D.v.x, D.v.z); if (sp > MAXV * 1.25) { D.v.x *= MAXV * 1.25 / sp; D.v.z *= MAXV * 1.25 / sp; } }
+      // a little air moving around the room
+      D.gust.x = clamp(D.gust.x + (Math.random() - 0.5) * dt * 1.4, -0.25, 0.25) * Math.exp(-0.6 * dt); D.gust.y = clamp(D.gust.y + (Math.random() - 0.5) * dt * 1.4, -0.25, 0.25) * Math.exp(-0.6 * dt);
+      D.v.x += D.gust.x * dt; D.v.z += D.gust.y * dt;
+      const tvy = D.bat <= 0 ? -0.45 : k.ry * 1.3;
+      D.v.y += (tvy - D.v.y) * (1 - Math.exp(-5 * dt));
+    } else {
+      D.yawRate *= Math.exp(-6 * dt);
+      if (!D.motors) D.v.y -= 9.8 * dt; else if (D.p.y <= R + 0.001) D.v.set(0, 0, 0);
+    }
+    prev.copy(D.p);
+    D.p.addScaledVector(D.v, dt);
+    let impact = 0;
+    for (const b of boxes) {
+      const cx = clamp(D.p.x, b.x0, b.x1), cy = clamp(D.p.y, b.y0, b.y1), cz = clamp(D.p.z, b.z0, b.z1);
+      let dx = D.p.x - cx, dy = D.p.y - cy, dz = D.p.z - cz; const d2 = dx * dx + dy * dy + dz * dz;
+      if (d2 >= R * R) continue;
+      let d = Math.sqrt(d2), nx, ny, nz;
+      if (d < 1e-6) {   // the centre got inside: out along the shortest way
+        const o = [[D.p.x - b.x0, -1, 0, 0], [b.x1 - D.p.x, 1, 0, 0], [D.p.y - b.y0, 0, -1, 0], [b.y1 - D.p.y, 0, 1, 0], [D.p.z - b.z0, 0, 0, -1], [b.z1 - D.p.z, 0, 0, 1]].sort((p, q) => p[0] - q[0])[0];
+        nx = o[1]; ny = o[2]; nz = o[3]; d = -o[0];
+      } else { nx = dx / d; ny = dy / d; nz = dz / d; }
+      const push = R - d; D.p.x += nx * push; D.p.y += ny * push; D.p.z += nz * push;
+      const vn = D.v.x * nx + D.v.y * ny + D.v.z * nz;
+      if (vn < 0) { impact = Math.max(impact, -vn); D.v.x -= 1.25 * vn * nx; D.v.y -= 1.25 * vn * ny; D.v.z -= 1.25 * vn * nz; D.v.multiplyScalar(0.85); }
+    }
+    if (D.p.y < R) { if (D.v.y < 0) { if (D.v.y < -0.9) impact = Math.max(impact, -D.v.y); D.v.y = 0; } D.p.y = R; D.v.x *= Math.pow(0.02, dt); D.v.z *= Math.pow(0.02, dt); if (D.flying && k.ry <= 0 && Math.hypot(D.v.x, D.v.z) < 0.3) D.flying = false; }
+    if (D.p.y > CEIL - R) { if (D.v.y > 0.9) impact = Math.max(impact, D.v.y); D.p.y = CEIL - R; D.v.y = Math.min(0, D.v.y); }
+    if (impact > 0.9) hit(impact);
+    // rings
+    const rg = rings[D.ring];
+    if (rg) {
+      const d0 = tmp.copy(prev).sub(rg.c).dot(rg.n), d1 = tmp.copy(D.p).sub(rg.c).dot(rg.n);
+      if ((d0 <= 0 && d1 > 0) || (d0 >= 0 && d1 < 0)) { const t = d0 / (d0 - d1); tmp.copy(prev).lerp(D.p, t).sub(rg.c); if (tmp.length() < rg.r - 0.03) passRing(); }
+    }
+    // battery and clock
+    if (D.started && !D.over) {
+      D.t += dt;
+      if (mode === 'run' && D.flying && D.motors) { D.bat = Math.max(0, D.bat - dt * (0.72 + Math.max(0, k.ry) * 0.35)); if (D.bat <= 0 && !D.dead) { D.dead = true; say('Battery dead · landing', 2.4); } }
+    }
+    // landing on the pad ends a run
+    if (mode === 'run' && D.ring >= rings.length && D.p.y <= R + 0.03 && Math.hypot(D.p.x - PAD.x, D.p.z - PAD.z) < 0.5 && D.v.length() < 0.45) finish('done');
+    else if (mode === 'run' && D.bat <= 0 && D.p.y <= R + 0.01 && !D.over) finish('battery');
+    return k;
+  }
+  function hit(v) {
+    D.hp = Math.max(0, D.hp - (v - 0.9) * 34); D.shake = Math.min(0.6, 0.15 + v * 0.12);
+    $('flash').style.background = 'rgba(255, 77, 109, .28)'; setTimeout(() => { $('flash').style.background = 'rgba(255, 77, 109, 0)'; }, 90);
+    say(D.hp <= 0 ? 'Crashed' : 'Collision', 0.9); buzz(60);
+    if (D.hp <= 0 && mode === 'run') finish('crash');
+    else if (D.hp <= 0 && mode === 'free') setTimeout(() => { if (mode === 'free') { reset(); $('hint').hidden = false; say('Crashed · back on the pad', 1.6); } }, 700);
+  }
+  function passRing() {
+    D.ring++; buzz(20); chirp();
+    if (D.ring >= rings.length) { if (mode === 'free') { D.ring = 0; D.laps++; say('Lap ' + D.laps, 1.2); } else say('All rings · land on the pad', 2.2); }
+    else say('Ring ' + D.ring + ' / ' + rings.length, 0.8);
+    paintRings();
+  }
+  function buzz(ms) { try { navigator.vibrate && navigator.vibrate(ms); } catch (_) {} }
+
+  // ── sound: one quiet motor tone, started from a tap ──
+  let ac = null, osc = null, gain = null, filt = null;
+  function soundOn() {
+    if (!settings.sound || ac) return;
+    try { ac = new (window.AudioContext || window.webkitAudioContext)(); osc = ac.createOscillator(); osc.type = 'sawtooth'; filt = ac.createBiquadFilter(); filt.type = 'lowpass'; filt.frequency.value = 900; gain = ac.createGain(); gain.gain.value = 0; osc.connect(filt).connect(gain).connect(ac.destination); osc.start(); } catch (_) { ac = null; }
+  }
+  function chirp() { if (!ac) return; try { const o = ac.createOscillator(), g = ac.createGain(); o.frequency.value = 880; g.gain.value = 0.05; o.connect(g).connect(ac.destination); o.start(); g.gain.exponentialRampToValueAtTime(0.0001, ac.currentTime + 0.18); o.stop(ac.currentTime + 0.2); } catch (_) {} }
+
+  // ── HUD ──
+  const strip = $('strip');
+  for (let d = -180; d <= 540; d += 15) { const s = document.createElement('span'); const n = ((d % 360) + 360) % 360; const N = { 0: 'N', 45: 'NE', 90: 'E', 135: 'SE', 180: 'S', 225: 'SW', 270: 'W', 315: 'NW' }[n]; s.textContent = N || '·'; if (N) s.className = 'c'; strip.appendChild(s); }
+  const mini = $('mini').getContext('2d');
+  function drawMini() {
+    const g = mini, S = 20, ox = 132, oy = 110;   // canvas is 2x; 1 m = 20 px
+    g.clearRect(0, 0, 264, 220);
+    for (const b of boxes) { g.fillStyle = b.wall ? 'rgba(196,247,234,.55)' : 'rgba(196,247,234,.18)'; g.fillRect(ox + b.x0 * S, oy + b.z0 * S, Math.max(2, (b.x1 - b.x0) * S), Math.max(2, (b.z1 - b.z0) * S)); }
+    g.strokeStyle = '#5dffb0'; g.lineWidth = 2; g.beginPath(); g.arc(ox + PAD.x * S, oy + PAD.z * S, 8, 0, 7); g.stroke();
+    rings.forEach((r, i) => { if (!r.m.visible) return; g.fillStyle = i === D.ring ? '#ff6a3d' : 'rgba(196,247,234,.35)'; g.beginPath(); g.arc(ox + r.c.x * S, oy + r.c.z * S, i === D.ring ? 6 : 3.5, 0, 7); g.fill(); });
+    g.save(); g.translate(ox + D.p.x * S, oy + D.p.z * S); g.rotate(-D.yaw); g.fillStyle = '#ffffff'; g.beginPath(); g.moveTo(0, -11); g.lineTo(7, 8); g.lineTo(0, 4); g.lineTo(-7, 8); g.closePath(); g.fill(); g.restore();
+  }
+  let hudT = 0;
+  function hud(dt) {
+    hudT += dt; if (hudT < 1 / 20) return; hudT = 0;
+    const heading = ((-D.yaw * 180 / Math.PI) % 360 + 360) % 360;
+    $('hdg').textContent = 'HDG ' + String(Math.round(heading) % 360).padStart(3, '0');
+    const cw = $('compass').clientWidth; strip.style.transform = `translateX(${cw / 2 - (heading + 180) * 2 - 15}px)`;
+    $('altN').textContent = D.p.y.toFixed(2) + ' m'; $('altMark').style.bottom = (clamp(D.p.y / CEIL, 0, 1) * 100) + '%';
+    $('spd').textContent = Math.hypot(D.v.x, D.v.z).toFixed(1) + ' m/s';
+    $('ringN').textContent = (mode === 'free' ? D.ring : Math.min(D.ring, rings.length)) + '/' + rings.length;
+    const bb = $('batBar'); bb.style.transform = `scaleX(${D.bat / 100})`; bb.style.background = D.bat < 15 ? 'var(--bad)' : D.bat < 35 ? 'var(--hot)' : 'var(--ok)';
+    const hb = $('hpBar'); hb.style.transform = `scaleX(${D.hp / 100})`; hb.style.background = D.hp < 30 ? 'var(--bad)' : D.hp < 60 ? 'var(--hot)' : 'var(--ok)';
+    const far = Math.hypot(D.p.x - PAD.x, D.p.z - PAD.z), bars = far > 7 ? 2 : far > 4 ? 3 : 4; $('link').textContent = '▮'.repeat(bars) + '▯'.repeat(4 - bars);
+    $('clock').textContent = fmt(D.t);
+    if (mode === 'run' && D.bat < 15 && D.bat > 0 && !$('msg').textContent.startsWith('Low') && msgT <= 0) say('Low battery', 1.6);
+    drawMini();
+    // where the next ring (or the pad) is
+    const target = rings[D.ring] ? rings[D.ring].c : (mode === 'run' ? tmp.set(PAD.x, 0.15, PAD.z) : null);
+    const mk = $('mark'), ar = $('arrow');
+    if (!target) { mk.hidden = ar.hidden = true; return; }
+    const cam = target.clone().applyMatrix4(camera.matrixWorldInverse), ndc = target.clone().project(camera);
+    const W = innerWidth, H = innerHeight, dist = D.p.distanceTo(target);
+    if (cam.z < 0 && Math.abs(ndc.x) < 0.92 && Math.abs(ndc.y) < 0.88) {
+      mk.hidden = false; ar.hidden = true; mk.style.left = ((ndc.x + 1) / 2 * W) + 'px'; mk.style.top = ((1 - ndc.y) / 2 * H) + 'px'; $('markD').textContent = (rings[D.ring] ? 'RING ' : 'PAD ') + dist.toFixed(1) + ' m';
+    } else {
+      mk.hidden = true; ar.hidden = false;
+      let x = cam.x, y = cam.y; if (cam.z > 0) { x = -x; y = -y; } const L = Math.hypot(x, y) || 1; x /= L; y /= L;
+      const rx = W / 2 - 70, ry = H / 2 - 70; ar.style.left = (W / 2 + x * rx) + 'px'; ar.style.top = (H / 2 - y * ry) + 'px'; ar.style.transform = `rotate(${Math.atan2(x, y)}rad)`;
+    }
+  }
+
+  // ── grain ──
+  const nctx = $('noise').getContext('2d'), nimg = nctx.createImageData(160, 90);
+  let grainT = 0;
+  function grain(dt) { grainT += dt; if (grainT < 1 / 15) return; grainT = 0; const d = nimg.data; for (let i = 0; i < d.length; i += 4) { const v = Math.random() * 255 | 0; d[i] = v * 0.8; d[i + 1] = v; d[i + 2] = v * 0.9; d[i + 3] = 255; } nctx.putImageData(nimg, 0, 0); }
+
+  // ── loop ──
+  function size() { const w = innerWidth, h = innerHeight; renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix(); $('rot').hidden = !(h > w && !rotOk); }
+  let rotOk = false, last = performance.now();
+  function frame(now) {
+    const dt = Math.min(0.05, (now - last) / 1000); last = now;
+    let k = { ry: 0 };
+    if (mode !== 'menu' && !D.over) k = step(dt);
+    // the camera sits on the drone: it tips with the drone as it speeds up and turns
+    const ax = (D.v.x - D.vPrev.x) / Math.max(dt, 1e-3), az = (D.v.z - D.vPrev.z) / Math.max(dt, 1e-3);
+    const aF = ax * fwd.x + az * fwd.z, aR = ax * right.x + az * right.z;
+    const tp = clamp(-aF * 0.055, -0.32, 0.32), tr = clamp(-aR * 0.055 - D.yawRate * 0.04, -0.32, 0.32);
+    D.pitch += (tp - D.pitch) * (1 - Math.exp(-6 * dt)); D.roll += (tr - D.roll) * (1 - Math.exp(-6 * dt));
+    D.shake *= Math.exp(-6 * dt);
+    const sh = D.shake, wob = D.flying ? 0.004 : 0;
+    camera.position.set(D.p.x, D.p.y + 0.02, D.p.z);
+    camera.rotation.set(D.pitch - 0.05 + (Math.random() - 0.5) * (sh + wob), D.yaw + (Math.random() - 0.5) * sh * 0.5, D.roll + (Math.random() - 0.5) * (sh + wob));
+    const pulse = 1 + Math.sin(now / 220) * 0.05; if (rings[D.ring]) rings[D.ring].m.scale.setScalar(pulse);
+    renderer.render(scene, camera);
+    grain(dt); hud(dt);
+    if (msgT > 0) { msgT -= dt; if (msgT <= 0) $('msg').hidden = true; }
+    if (gain && ac) { const on = D.flying && D.motors && mode !== 'menu'; const sp = Math.hypot(D.v.x, D.v.z); gain.gain.setTargetAtTime(settings.sound && on ? 0.035 : 0, ac.currentTime, 0.08); osc.frequency.setTargetAtTime(150 + sp * 35 + Math.max(0, k.ry || 0) * 70, ac.currentTime, 0.1); }
+    requestAnimationFrame(frame);
+  }
+
+  // ── menus ──
+  function begin(m) {
+    mode = m; reset(); $('menu').hidden = true; $('end').hidden = true; soundOn();
+    $('hint').textContent = 'Push the right stick up to take off'; $('hint').hidden = false;
+    try { document.documentElement.requestFullscreen && document.documentElement.requestFullscreen().then(() => screen.orientation && screen.orientation.lock && screen.orientation.lock('landscape').catch(() => {})).catch(() => {}); } catch (_) {}
+    try { navigator.wakeLock && navigator.wakeLock.request('screen').catch(() => {}); } catch (_) {}
+    say(m === 'run' ? 'Run · 9 rings' : 'Free fly', 1.2);
+  }
+  function openMenu() { mode = 'menu'; $('end').hidden = true; $('menu').hidden = false; $('hint').hidden = true; SL.rest(); SR.rest(); }
+  function finish(why) {
+    if (D.over) return; D.over = true;
+    const done = why === 'done';
+    if (done && (best == null || D.t < best)) { best = D.t; store.set('best', best); }
+    $('endEy').textContent = done ? 'Landed on the pad' : 'Run over';
+    $('endT').textContent = done ? 'Run complete' : why === 'crash' ? 'Crashed' : 'Battery dead';
+    $('endTime').textContent = fmt(D.t); $('endRings').textContent = Math.min(D.ring, rings.length) + '/' + rings.length; $('endBest').textContent = best == null ? '--' : fmt(best);
+    $('endNote').textContent = done ? (best === D.t ? 'New best. The real drone flies slower than this, so take it easy at first.' : 'Beat ' + fmt(best) + ' next time.') : why === 'crash' ? 'Too many hard hits. Slow down near walls: a real 8520 drone breaks props at this speed.' : 'Battery ran out before you landed. Fly the rings in one smooth line.';
+    $('end').hidden = false; $('best').textContent = 'Best run: ' + (best == null ? 'none yet' : fmt(best));
+  }
+  $('bRun').addEventListener('click', () => begin('run'));
+  $('bFree').addEventListener('click', () => begin('free'));
+  $('bAgain').addEventListener('click', () => begin(mode === 'menu' ? 'run' : mode));
+  $('bBack').addEventListener('click', openMenu);
+  $('bMenu').addEventListener('click', openMenu);
+  $('bRotOk').addEventListener('click', () => { rotOk = true; $('rot').hidden = true; });
+  for (const [id, key] of [['optSnap', 'snap'], ['optHold', 'hold'], ['optSound', 'sound']]) $(id).addEventListener('change', e => { settings[key] = e.target.checked; store.set('settings', settings); if (key === 'sound' && settings.sound) soundOn(); });
+
+  function start(data) {
+    settings = Object.assign(settings, store.get('settings', {}), (data && data.settings) || {});
+    best = store.get('best', null); if (data && data.best != null && (best == null || data.best < best)) best = data.best;
+    $('optSnap').checked = settings.snap; $('optHold').checked = settings.hold; $('optSound').checked = settings.sound;
+    $('best').textContent = 'Best run: ' + (best == null ? 'none yet' : fmt(best));
+    reset(); size(); requestAnimationFrame(t => { last = t; frame(t); });
+  }
+  try { window.claude && window.claude.hot && window.claude.hot.snapshot && window.claude.hot.snapshot(() => ({ settings, best })); } catch (_) {}
+  const H = window.claude && window.claude.hot;
+  if (H && H.ready) H.ready(start); else start((H && H.data) || {});
+})();
+</script>
+
+</body>
+</html>
